@@ -1,0 +1,384 @@
+/* =========================================================================
+   Kuarasy Dominion — Global Stylesheet
+   Palette: deep-space black, plasma green, nebula blue, solar orange, white
+   ========================================================================= */
+
+/* Bulma 1.x ships CSS-custom-property themes. Import the compiled CSS
+   and re-skin via its --bulma-* tokens — SASS var overrides are not
+   the documented extension path in 1.x. */
+@import 'bulma/css/bulma.css';
+
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@300;400;500;600;700&display=swap');
+
+/* --------------------------------------------------------
+   Theme tokens — exposed as CSS vars so the entire app
+   (including inline styles) uses one source of truth.
+   Bulma's own --bulma-* tokens are remapped to match.
+   -------------------------------------------------------- */
+:root {
+  --color-bg: #05070a;
+  --color-bg-elev: #0a0f16;
+  --color-bg-elev-2: #0f1622;
+  --color-plasma: #00ff9f;
+  --color-nebula: #00c2ff;
+  --color-solar: #ff9f1c;
+  --color-white: #f5f9ff;
+  --color-muted: rgba(245, 249, 255, 0.6);
+  --color-shield: #ff4d6d;
+
+  --grid-overlay:
+    linear-gradient(rgba(0, 194, 255, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgba(0, 194, 255, 0.04) 1px, transparent 1px) 0 0 / 40px 40px;
+
+  --glow-plasma: 0 0 12px rgba(0, 255, 159, 0.55), 0 0 32px rgba(0, 255, 159, 0.2);
+  --glow-nebula: 0 0 12px rgba(0, 194, 255, 0.55), 0 0 32px rgba(0, 194, 255, 0.2);
+  --glow-solar: 0 0 14px rgba(255, 159, 28, 0.65), 0 0 36px rgba(255, 159, 28, 0.25);
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+
+  --font-display: 'Orbitron', 'Rajdhani', sans-serif;
+  --font-body: 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Bulma token re-skin */
+  --bulma-primary-h: 155;
+  --bulma-primary-s: 100%;
+  --bulma-primary-l: 50%;
+  --bulma-info-h: 195;
+  --bulma-info-s: 100%;
+  --bulma-info-l: 50%;
+  --bulma-warning-h: 32;
+  --bulma-warning-s: 100%;
+  --bulma-warning-l: 55%;
+  --bulma-danger-h: 350;
+  --bulma-danger-s: 100%;
+  --bulma-danger-l: 65%;
+  --bulma-scheme-main: var(--color-bg);
+  --bulma-scheme-main-bis: var(--color-bg-elev);
+  --bulma-scheme-main-ter: var(--color-bg-elev-2);
+  --bulma-text: var(--color-white);
+  --bulma-text-strong: var(--color-white);
+  --bulma-link: var(--color-plasma);
+  --bulma-link-hover: var(--color-nebula);
+  --bulma-body-background-color: var(--color-bg);
+  --bulma-body-color: var(--color-white);
+  --bulma-family-primary: var(--font-body);
+  --bulma-family-secondary: var(--font-display);
+}
+
+/* --------------------------------------------------------
+   Baseline
+   -------------------------------------------------------- */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--color-bg);
+  color: var(--color-white);
+  font-family: var(--font-body);
+  letter-spacing: 0.015em;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(0, 194, 255, 0.12), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(0, 255, 159, 0.12), transparent 55%),
+    radial-gradient(700px 400px at 50% 50%, rgba(255, 159, 28, 0.04), transparent 60%),
+    var(--color-bg);
+  background-attachment: fixed;
+}
+
+h1, h2, h3, h4, h5, h6,
+.title {
+  font-family: var(--font-display);
+  color: var(--color-white);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+a { color: var(--color-plasma); }
+a:hover { color: var(--color-nebula); }
+
+/* --------------------------------------------------------
+   Utility classes
+   -------------------------------------------------------- */
+.k-grid-bg {
+  position: relative;
+}
+.k-grid-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--grid-overlay);
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 90%);
+  pointer-events: none;
+  z-index: 0;
+}
+.k-grid-bg > * { position: relative; z-index: 1; }
+
+.k-text-plasma { color: var(--color-plasma); }
+.k-text-nebula { color: var(--color-nebula); }
+.k-text-solar  { color: var(--color-solar); }
+.k-text-muted  { color: var(--color-muted); }
+
+.k-mono { font-family: 'JetBrains Mono', 'Courier New', monospace; }
+.k-display { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* --------------------------------------------------------
+   Custom panel (sci-fi frame)
+   -------------------------------------------------------- */
+.k-panel {
+  position: relative;
+  background: linear-gradient(180deg, rgba(15, 22, 34, 0.92), rgba(5, 7, 10, 0.92));
+  border: 1px solid rgba(0, 194, 255, 0.22);
+  border-radius: var(--radius-md);
+  padding: 1.25rem;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4) inset, 0 8px 32px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.k-panel::before,
+.k-panel::after {
+  content: '';
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--color-plasma);
+  filter: drop-shadow(0 0 6px rgba(0, 255, 159, 0.7));
+}
+.k-panel::before {
+  top: -1px; left: -1px;
+  border-right: none; border-bottom: none;
+}
+.k-panel::after {
+  bottom: -1px; right: -1px;
+  border-left: none; border-top: none;
+}
+.k-panel--accent-orange::before,
+.k-panel--accent-orange::after { border-color: var(--color-solar); filter: drop-shadow(0 0 6px rgba(255, 159, 28, 0.7)); }
+.k-panel--accent-blue::before,
+.k-panel--accent-blue::after { border-color: var(--color-nebula); filter: drop-shadow(0 0 6px rgba(0, 194, 255, 0.7)); }
+
+/* --------------------------------------------------------
+   Custom buttons — layered on top of Bulma's .button
+   -------------------------------------------------------- */
+.k-btn {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 0.75rem 1.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-plasma);
+  background: rgba(0, 255, 159, 0.08);
+  color: var(--color-white);
+  cursor: pointer;
+  transition: all 160ms ease;
+  box-shadow: var(--glow-plasma);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.k-btn:hover {
+  background: rgba(0, 255, 159, 0.18);
+  transform: translateY(-1px);
+  color: var(--color-white);
+}
+.k-btn:active { transform: translateY(0); }
+.k-btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+
+.k-btn--cta {
+  border-color: var(--color-solar);
+  background: rgba(255, 159, 28, 0.14);
+  box-shadow: var(--glow-solar);
+}
+.k-btn--cta:hover { background: rgba(255, 159, 28, 0.24); }
+
+.k-btn--ghost {
+  border-color: rgba(0, 194, 255, 0.5);
+  background: transparent;
+  box-shadow: none;
+}
+.k-btn--ghost:hover { border-color: var(--color-nebula); box-shadow: var(--glow-nebula); }
+
+.k-btn--danger {
+  border-color: var(--color-shield);
+  background: rgba(255, 77, 109, 0.12);
+  box-shadow: 0 0 12px rgba(255, 77, 109, 0.4);
+}
+
+.k-btn--block { width: 100%; }
+
+/* --------------------------------------------------------
+   Rarity color coding (used on crew cards & loot)
+   -------------------------------------------------------- */
+.k-rarity-common    { --rarity: #b7c3d3; }
+.k-rarity-uncommon  { --rarity: #00ff9f; }
+.k-rarity-rare      { --rarity: #00c2ff; }
+.k-rarity-epic      { --rarity: #c07bff; }
+.k-rarity-legendary { --rarity: #ff9f1c; }
+
+.k-rarity-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: 1px solid var(--rarity);
+  color: var(--rarity);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+/* --------------------------------------------------------
+   HP / Shield bars
+   -------------------------------------------------------- */
+.k-bar {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.k-bar__fill {
+  position: absolute;
+  top: 0; left: 0; bottom: 0;
+  background: linear-gradient(90deg, var(--color-plasma), var(--color-nebula));
+  box-shadow: var(--glow-plasma);
+  transition: width 400ms ease;
+}
+.k-bar--shield .k-bar__fill {
+  background: linear-gradient(90deg, var(--color-nebula), #a0e9ff);
+  box-shadow: var(--glow-nebula);
+}
+.k-bar--hp .k-bar__fill {
+  background: linear-gradient(90deg, var(--color-plasma), #b8ff00);
+}
+
+/* --------------------------------------------------------
+   Navbar tweaks
+   -------------------------------------------------------- */
+.k-navbar {
+  background: rgba(5, 7, 10, 0.85);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(0, 194, 255, 0.25);
+  padding: 0.75rem 1.25rem;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.k-navbar__brand {
+  font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: var(--color-white);
+  text-shadow: var(--glow-plasma);
+  text-decoration: none;
+}
+.k-navbar__brand span { color: var(--color-plasma); }
+
+.k-navbar__links {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+.k-navbar__links a {
+  color: var(--color-white);
+  padding: 0.5rem 0.75rem;
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-bottom: 2px solid transparent;
+  transition: 160ms ease;
+  text-decoration: none;
+}
+.k-navbar__links a:hover,
+.k-navbar__links a.is-active {
+  color: var(--color-plasma);
+  border-bottom-color: var(--color-plasma);
+}
+
+/* --------------------------------------------------------
+   Form elements
+   -------------------------------------------------------- */
+.k-input,
+.k-select select,
+.k-textarea {
+  width: 100%;
+  background: rgba(5, 7, 10, 0.65);
+  border: 1px solid rgba(0, 194, 255, 0.35);
+  color: var(--color-white);
+  font-family: var(--font-body);
+  font-size: 1rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  transition: 160ms ease;
+}
+.k-input:focus,
+.k-select select:focus,
+.k-textarea:focus {
+  outline: none;
+  border-color: var(--color-plasma);
+  box-shadow: 0 0 0 3px rgba(0, 255, 159, 0.12);
+}
+.k-label {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-nebula);
+  margin-bottom: 0.4rem;
+}
+
+/* --------------------------------------------------------
+   Animation helpers
+   -------------------------------------------------------- */
+@keyframes k-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.75; transform: scale(1.03); }
+}
+@keyframes k-scan {
+  0%   { transform: translateY(-100%); }
+  100% { transform: translateY(100%); }
+}
+.k-pulse { animation: k-pulse 2.4s ease-in-out infinite; }
+
+.k-scanline {
+  position: relative;
+  overflow: hidden;
+}
+.k-scanline::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; height: 30%;
+  background: linear-gradient(180deg, transparent, rgba(0, 255, 159, 0.08), transparent);
+  animation: k-scan 3.2s linear infinite;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------
+   Section helpers
+   -------------------------------------------------------- */
+.k-section {
+  padding: 3rem 1rem;
+}
+@media (min-width: 769px) {
+  .k-section { padding: 5rem 2rem; }
+}
+
+.k-container {
+  max-width: 1200px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Mobile-first tweaks for Bulma defaults */
+.hero-body { padding: 2rem 1rem; }
+@media (min-width: 769px) { .hero-body { padding: 4rem 2rem; } }
