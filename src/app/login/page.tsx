@@ -10,7 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 export default function LoginPage() {
   const router = useRouter();
   const { login } = useAuth();
-  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -18,13 +18,13 @@ export default function LoginPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!identifier || !password) {
+    if (!username || !password) {
       setError('All fields required.');
       return;
     }
     setSubmitting(true);
     try {
-      await login(identifier.trim(), password);
+      await login(username.trim(), password);
       router.push('/profile');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Access denied.');
@@ -48,17 +48,17 @@ export default function LoginPage() {
     >
       <form onSubmit={handleSubmit} noValidate>
         <div style={{ marginBottom: '1rem' }}>
-          <label htmlFor="identifier" className="k-label">
-            Username or Email
+          <label htmlFor="username" className="k-label">
+            Username
           </label>
           <input
-            id="identifier"
-            name="identifier"
+            id="username"
+            name="username"
             type="text"
             autoComplete="username"
             className="k-input"
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
             placeholder="captain.orion"
             required
           />

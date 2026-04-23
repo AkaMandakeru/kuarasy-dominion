@@ -7,9 +7,7 @@ import { Panel } from '@/components/ui/Panel';
 import { Button } from '@/components/ui/Button';
 import { StatBar } from '@/components/ui/StatBar';
 import { AVATAR_OPTIONS, getAvatar } from '@/lib/avatars';
-import { useAuth } from '@/contexts/AuthContext';
-import { api } from '@/lib/apiClient';
-import type { User } from '@/types/domain';
+import { useAuth, writeLocalAvatar } from '@/contexts/AuthContext';
 
 export default function ProfilePage() {
   return (
@@ -32,22 +30,15 @@ function ProfileView() {
   const xpToNext = 1000;
   const xpCurrent = user.points % xpToNext;
 
-  const handleSave = async () => {
+  const handleSave = () => {
+    // Backend has no avatar endpoint yet — store it client-side per user.
     setSaving(true);
     setSaved(false);
-    try {
-      const updated = await api.patch<User>('/users/me', { avatar: selectedAvatar });
-      setUser(updated);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    } catch {
-      // still reflect selection locally so the UX isn't a brick if API is offline
-      setUser({ ...user, avatar: selectedAvatar });
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    } finally {
-      setSaving(false);
-    }
+    writeLocalAvatar(user.id, selectedAvatar);
+    setUser({ ...user, avatar: selectedAvatar });
+    setSaved(true);
+    setSaving(false);
+    setTimeout(() => setSaved(false), 2000);
   };
 
   return (
@@ -182,7 +173,7 @@ function ProfileView() {
         <Panel title="Combat Record">
           <StatRow label="Level" value={String(user.level ?? 1)} accent="plasma" />
           <StatRow label="Points" value={user.points?.toLocaleString() ?? '0'} accent="plasma" />
-          <StatRow label="Credits" value={user.credits?.toLocaleString() ?? '0'} accent="solar" />
+          <StatRow label="Credits" value={user.money?.toLocaleString() ?? '0'} accent="solar" />
           <StatRow label="Title" value={user.title ?? 'Cadet'} accent="nebula" />
 
           <div style={{ marginTop: '1rem' }}>

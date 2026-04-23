@@ -6,11 +6,13 @@ export interface User {
   id: string;
   username: string;
   email: string;
-  avatar?: string;
-  title?: string;
-  points: number;
+  title: string;
   level: number;
-  credits: number;
+  points: number;
+  money: number;
+  /** Client-only — API doesn't persist this yet. Stored in localStorage. */
+  avatar?: string;
+  /** Client-only — collected at registration for future use. */
   birthdate?: string;
 }
 
@@ -30,51 +32,99 @@ export interface CrewMember {
   };
 }
 
-export type ShipPartType = 'gun' | 'shield' | 'cargo' | 'engine' | 'core';
+/** Matches backend `SlotType`. */
+export type SlotType = 'gun' | 'engine' | 'shield' | 'cockpit';
 
-export interface ShipSlot {
+export interface ItemSkill {
   id: string;
-  type: ShipPartType;
-  equippedItemId?: string;
+  name: string;
+  description: string;
+  damage_multiplier: number;
+  cooldown_turns: number;
+}
+
+export interface Item {
+  id: string;
+  name: string;
+  description: string;
+  slot_type: SlotType;
+  tier: number;
+  price: number;
+  attack_bonus: number;
+  defense_bonus: number;
+  speed_bonus: number;
+  hp_bonus: number;
+  skills: ItemSkill[];
+}
+
+export interface InventoryItem {
+  id: string;              // inventory row id
+  item: Item;
+}
+
+export interface SlotDefinition {
+  id: string;
+  slot_type: SlotType;
+  slot_index: number;
 }
 
 export interface ShipModel {
   id: string;
-  code: string;            // e.g. "1-A"
   name: string;
+  description: string;
   tier: number;
-  slots: ShipSlot[];
-  price?: number;
-  image?: string;
+  base_attack: number;
+  base_defense: number;
+  base_speed: number;
+  base_hp: number;
+  price: number;
+  slots: SlotDefinition[];
 }
 
-export interface ShipItem {
+export interface EquippedItem {
   id: string;
-  name: string;
-  type: ShipPartType;
-  rarity: Rarity;
-  bonuses: Record<string, number>;
-  icon?: string;
+  slot_definition: SlotDefinition;
+  item: Item;
 }
 
-export interface Ship {
+export interface PlayerShip {
   id: string;
-  model: ShipModel;
-  name: string;
+  nickname: string;
+  is_active: boolean;
+  ship_model: ShipModel;
+  equipped_items: EquippedItem[];
+}
+
+export interface PlayerShipStats {
+  ship_id: string;
+  nickname: string;
+  model_name: string;
+  attack: number;
+  defense: number;
+  speed: number;
   hp: number;
-  maxHp: number;
-  shield: number;
-  maxShield: number;
 }
 
-export interface Destination {
-  id: string;
+export interface DungeonEncounter {
+  monster_code: string;
   name: string;
-  type: 'dungeon' | 'planet' | 'station';
-  coords: { x: number; y: number };
-  distance: number;
-  difficulty?: number;
-  description?: string;
+  role: string;
+  hp: number;
+  attack: number;
+}
+
+export interface DungeonRoom {
+  room_number: number;
+  encounters: DungeonEncounter[];
+}
+
+export interface Dungeon {
+  code: string;
+  name: string;
+  description: string;
+  min_level: number;
+  money_reward: number;
+  rooms: DungeonRoom[];
 }
 
 export interface Combatant {
@@ -86,7 +136,12 @@ export interface Combatant {
   shield: number;
   maxShield: number;
   initiative: number;
+  /** True for anyone on the player's team (human or bot). */
   isPlayer: boolean;
+  /** True for auto-controlled party members. Implies isPlayer. */
+  isBot?: boolean;
+  /** Base damage for enemy attacks. Sourced from DungeonEncounter.attack. */
+  attack?: number;
 }
 
 export interface Skill {

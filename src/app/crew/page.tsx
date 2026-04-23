@@ -43,20 +43,10 @@ function CrewView() {
   const [capacity, setCapacity] = useState(3);
 
   useEffect(() => {
-    (async () => {
-      try {
-        const [crewData, ship] = await Promise.all([
-          api.get<CrewMember[]>('/crew').catch(() => null),
-          api.get<{ model: { crewCapacity?: number } }>('/ships/active').catch(() => null),
-        ]);
-        setCrew(crewData && crewData.length ? crewData : MOCK_CREW);
-        setCapacity(ship?.model?.crewCapacity ?? 3);
-      } catch {
-        setCrew(MOCK_CREW);
-      } finally {
-        setLoading(false);
-      }
-    })();
+    // No crew endpoints on the backend yet — this page is a client-only preview.
+    setCrew(MOCK_CREW);
+    setCapacity(3);
+    setLoading(false);
   }, []);
 
   const equippedCount = crew.filter((c) => c.equipped).length;
@@ -93,7 +83,6 @@ function CrewView() {
       return;
     }
     setCrew((list) => list.map((c) => (c.id === id ? { ...c, equipped: !c.equipped } : c)));
-    api.post(`/crew/${id}/equip`, { equipped: !target.equipped }).catch(() => {});
   };
 
   const combine = () => {
@@ -108,11 +97,25 @@ function CrewView() {
         .filter((c) => c.count > 0),
     );
     flash(`${selected.name} ranked up to Lv ${selected.level + 1}!`);
-    api.post(`/crew/${selected.id}/combine`, {}).catch(() => {});
   };
 
   return (
     <div style={{ display: 'grid', gap: '1.25rem' }}>
+      <div
+        role="note"
+        style={{
+          border: '1px dashed rgba(255,159,28,0.5)',
+          background: 'rgba(255,159,28,0.06)',
+          color: 'var(--color-solar)',
+          borderRadius: 'var(--radius-sm)',
+          padding: '0.6rem 0.85rem',
+          fontSize: '0.82rem',
+        }}
+      >
+        <strong style={{ letterSpacing: '0.12em' }}>CLIENT-ONLY PREVIEW:</strong>{' '}
+        the current backend has no crew endpoints — this page runs on mock data so equip/combine
+        actions won&apos;t persist across reloads.
+      </div>
       <PageHeader
         eyebrow="CREW MANAGEMENT"
         title="Crew Bay"

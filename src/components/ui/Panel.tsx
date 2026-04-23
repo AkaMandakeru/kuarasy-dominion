@@ -2,8 +2,9 @@ import type { HTMLAttributes, ReactNode } from 'react';
 
 type Accent = 'plasma' | 'orange' | 'blue';
 
-export interface PanelProps extends HTMLAttributes<HTMLDivElement> {
+export interface PanelProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
   accent?: Accent;
+  /** Visible panel heading. Unlike the native `title` DOM attr, this accepts React nodes. */
   title?: ReactNode;
   actions?: ReactNode;
   scanline?: boolean;

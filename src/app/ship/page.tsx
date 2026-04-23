@@ -1,101 +1,39 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Panel } from '@/components/ui/Panel';
 import { Button } from '@/components/ui/Button';
-import { StatBar } from '@/components/ui/StatBar';
-import { RarityBadge } from '@/components/ui/RarityBadge';
-import { api } from '@/lib/apiClient';
-import type { Ship, ShipItem, ShipModel, ShipPartType } from '@/types/domain';
+import { useAuth } from '@/contexts/AuthContext';
+import { ApiError } from '@/lib/apiClient';
+import { playerApi } from '@/lib/api/player';
+import { storeApi } from '@/lib/api/store';
+import { equipmentApi } from '@/lib/api/equipment';
+import type {
+  InventoryItem,
+  Item,
+  PlayerShip,
+  PlayerShipStats,
+  ShipModel,
+  SlotType,
+} from '@/types/domain';
 
-const PART_ICON: Record<ShipPartType, string> = {
+type ShopTab = 'ships' | 'store-items' | 'store-ships';
+
+const SLOT_ICON: Record<SlotType, string> = {
   gun: '🔫',
-  shield: '🛡️',
-  cargo: '📦',
   engine: '🚀',
-  core: '⚛️',
+  shield: '🛡️',
+  cockpit: '🧑‍🚀',
 };
 
-const PART_LABEL: Record<ShipPartType, string> = {
+const SLOT_LABEL: Record<SlotType, string> = {
   gun: 'Gun',
-  shield: 'Shield',
-  cargo: 'Cargo',
   engine: 'Engine',
-  core: 'Core',
+  shield: 'Shield',
+  cockpit: 'Cockpit',
 };
-
-const MOCK_SHIP: Ship = {
-  id: 's1',
-  name: 'Drake-01',
-  hp: 180,
-  maxHp: 240,
-  shield: 80,
-  maxShield: 120,
-  model: {
-    id: 'm1',
-    code: '1-A',
-    name: 'Recon Frigate',
-    tier: 1,
-    slots: [
-      { id: 'sl1', type: 'gun',    equippedItemId: 'i1' },
-      { id: 'sl2', type: 'gun',    equippedItemId: undefined },
-      { id: 'sl3', type: 'shield', equippedItemId: 'i3' },
-    ],
-  },
-};
-
-const MOCK_ITEMS: ShipItem[] = [
-  { id: 'i1', name: 'Plasma Lance MK-I', type: 'gun',    rarity: 'uncommon', bonuses: { attack: 8 } },
-  { id: 'i2', name: 'Railgun "Scorch"',  type: 'gun',    rarity: 'rare',     bonuses: { attack: 12, accuracy: 3 } },
-  { id: 'i3', name: 'Kite Barrier',       type: 'shield', rarity: 'common',   bonuses: { shield: 40 } },
-  { id: 'i4', name: 'Aegis-IV Shield',    type: 'shield', rarity: 'epic',     bonuses: { shield: 90, regen: 2 } },
-  { id: 'i5', name: 'Drift Cargo Rack',   type: 'cargo',  rarity: 'common',   bonuses: { cargo: 25 } },
-];
-
-const MOCK_MODELS: ShipModel[] = [
-  {
-    id: 'm1',
-    code: '1-A',
-    name: 'Recon Frigate',
-    tier: 1,
-    price: 0,
-    slots: [
-      { id: 'a', type: 'gun' },
-      { id: 'b', type: 'gun' },
-      { id: 'c', type: 'shield' },
-    ],
-  },
-  {
-    id: 'm2',
-    code: '1-B',
-    name: 'Hauler',
-    tier: 1,
-    price: 4200,
-    slots: [
-      { id: 'a', type: 'gun' },
-      { id: 'b', type: 'gun' },
-      { id: 'c', type: 'shield' },
-      { id: 'd', type: 'cargo' },
-    ],
-  },
-  {
-    id: 'm3',
-    code: '2-A',
-    name: 'Strike Cruiser',
-    tier: 2,
-    price: 9800,
-    slots: [
-      { id: 'a', type: 'gun' },
-      { id: 'b', type: 'gun' },
-      { id: 'c', type: 'gun' },
-      { id: 'd', type: 'shield' },
-      { id: 'e', type: 'shield' },
-      { id: 'f', type: 'engine' },
-    ],
-  },
-];
 
 export default function ShipPage() {
   return (
@@ -106,88 +44,148 @@ export default function ShipPage() {
 }
 
 function ShipView() {
-  const [ship, setShip] = useState<Ship | null>(null);
-  const [items, setItems] = useState<ShipItem[]>([]);
-  const [models, setModels] = useState<ShipModel[]>([]);
+  const { user, refreshUser } = useAuth();
+  const [ship, setShip] = useState<PlayerShip | null>(null);
+  const [stats, setStats] = useState<PlayerShipStats | null>(null);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [ownedShips, setOwnedShips] = useState<PlayerShip[]>([]);
+  const [shopItems, setShopItems] = useState<Item[]>([]);
+  const [shopShips, setShopShips] = useState<ShipModel[]>([]);
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'bad' } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<ShopTab>('ships');
+
+  const flash = useCallback((msg: string, tone: 'info' | 'bad' = 'info') => {
+    setToast({ msg, tone });
+    setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    const [shipRes, statsRes, invRes, shipsRes] = await Promise.allSettled([
+      playerApi.activeShip(),
+      playerApi.activeShipStats(),
+      playerApi.inventory(),
+      playerApi.ships(),
+    ]);
+    if (shipRes.status === 'fulfilled') setShip(shipRes.value);
+    if (statsRes.status === 'fulfilled') setStats(statsRes.value);
+    if (invRes.status === 'fulfilled') setInventory(invRes.value);
+    if (shipsRes.status === 'fulfilled') setOwnedShips(shipsRes.value);
+  }, []);
+
+  const refreshShipAndStats = useCallback(async () => {
+    const [s, st] = await Promise.allSettled([
+      playerApi.activeShip(),
+      playerApi.activeShipStats(),
+    ]);
+    if (s.status === 'fulfilled') setShip(s.value);
+    if (st.status === 'fulfilled') setStats(st.value);
+  }, []);
 
   useEffect(() => {
     (async () => {
       try {
-        const [s, inv, shop] = await Promise.all([
-          api.get<Ship>('/ships/active').catch(() => null),
-          api.get<ShipItem[]>('/ship-items').catch(() => null),
-          api.get<ShipModel[]>('/ships/shop').catch(() => null),
-        ]);
-        setShip(s ?? MOCK_SHIP);
-        setItems(inv && inv.length ? inv : MOCK_ITEMS);
-        setModels(shop && shop.length ? shop : MOCK_MODELS);
-      } catch {
-        setShip(MOCK_SHIP);
-        setItems(MOCK_ITEMS);
-        setModels(MOCK_MODELS);
+        await loadAll();
       } finally {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [loadAll]);
 
-  const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2200);
-  };
+  // Lazy-load store data on first switch to a store tab.
+  useEffect(() => {
+    if (tab === 'store-items' && shopItems.length === 0) {
+      storeApi.items().then(setShopItems).catch(() => {});
+    }
+    if (tab === 'store-ships' && shopShips.length === 0) {
+      storeApi.ships().then(setShopShips).catch(() => {});
+    }
+  }, [tab, shopItems.length, shopShips.length]);
 
   const activeSlot = useMemo(
-    () => ship?.model.slots.find((s) => s.id === activeSlotId) ?? null,
+    () => ship?.ship_model.slots.find((s) => s.id === activeSlotId) ?? null,
     [ship, activeSlotId],
   );
 
-  const itemsForActive = useMemo(() => {
+  const equippedByDefId = useMemo(() => {
+    const map = new Map<string, Item>();
+    ship?.equipped_items.forEach((e) => map.set(e.slot_definition.id, e.item));
+    return map;
+  }, [ship]);
+
+  const equippedItemIds = useMemo(() => {
+    const s = new Set<string>();
+    ship?.equipped_items.forEach((e) => s.add(e.item.id));
+    return s;
+  }, [ship]);
+
+  const itemsForActiveSlot = useMemo(() => {
     if (!activeSlot) return [];
-    const equippedElsewhere = new Set(
-      ship?.model.slots
-        .filter((s) => s.id !== activeSlot.id && s.equippedItemId)
-        .map((s) => s.equippedItemId) ?? [],
-    );
-    return items.filter(
-      (it) => it.type === activeSlot.type && !equippedElsewhere.has(it.id),
-    );
-  }, [items, activeSlot, ship]);
+    return inventory
+      .filter((inv) => inv.item.slot_type === activeSlot.slot_type)
+      // hide items already equipped on this ship in another slot
+      .filter((inv) => {
+        const equipped = ship?.equipped_items.find((e) => e.item.id === inv.item.id);
+        return !equipped || equipped.slot_definition.id === activeSlot.id;
+      });
+  }, [activeSlot, inventory, ship]);
 
-  const equipItem = (slotId: string, itemId: string | null) => {
-    if (!ship) return;
-    setShip({
-      ...ship,
-      model: {
-        ...ship.model,
-        slots: ship.model.slots.map((s) =>
-          s.id === slotId ? { ...s, equippedItemId: itemId ?? undefined } : s,
-        ),
-      },
-    });
-    api.put(`/ships/${ship.id}/slots/${slotId}`, { itemId }).catch(() => {});
-    flash(itemId ? 'Module locked in.' : 'Slot cleared.');
+  const handleEquip = async (slotDefId: string, itemId: string) => {
+    setBusy(slotDefId);
+    try {
+      await equipmentApi.equip(slotDefId, itemId);
+      await refreshShipAndStats();
+      flash('Module locked in.');
+    } catch (err) {
+      flash(errMsg(err, 'Equip failed.'), 'bad');
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const purchaseShip = (model: ShipModel) => {
-    flash(`Purchase order submitted: ${model.name}`);
-    api.post('/ships/purchase', { modelId: model.id }).catch(() => {});
+  const handleUnequip = async (slotDefId: string) => {
+    setBusy(slotDefId);
+    try {
+      await equipmentApi.unequip(slotDefId);
+      await refreshShipAndStats();
+      flash('Slot cleared.');
+    } catch (err) {
+      flash(errMsg(err, 'Unequip failed.'), 'bad');
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const switchShip = (model: ShipModel) => {
-    if (!ship) return;
-    setShip({
-      ...ship,
-      model: { ...model, slots: model.slots.map((s) => ({ ...s, equippedItemId: undefined })) },
-      name: ship.name,
-    });
-    flash(`Switched to ${model.name}.`);
-    api.post('/ships/switch', { modelId: model.id }).catch(() => {});
+  const handleActivateShip = async (shipId: string) => {
+    setBusy(shipId);
+    try {
+      await playerApi.activateShip(shipId);
+      await loadAll();
+      flash('Active ship switched.');
+    } catch (err) {
+      flash(errMsg(err, 'Switch failed.'), 'bad');
+    } finally {
+      setBusy(null);
+    }
   };
 
-  if (loading || !ship) {
+  const handleBuyItem = async (itemId: string) => {
+    setBusy(itemId);
+    try {
+      await storeApi.buyItem(itemId);
+      const [inv] = await Promise.all([playerApi.inventory(), refreshUser()]);
+      setInventory(inv);
+      flash('Purchase complete.');
+    } catch (err) {
+      flash(errMsg(err, 'Purchase failed.'), 'bad');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (loading) {
     return (
       <div style={{ padding: '3rem', textAlign: 'center' }} className="k-pulse k-text-muted">
         Loading hangar…
@@ -195,26 +193,42 @@ function ShipView() {
     );
   }
 
-  // Compute aggregated bonuses for the active config
-  const totalBonuses = ship.model.slots.reduce<Record<string, number>>((acc, s) => {
-    const it = items.find((i) => i.id === s.equippedItemId);
-    if (it) {
-      for (const [k, v] of Object.entries(it.bonuses)) {
-        acc[k] = (acc[k] ?? 0) + v;
-      }
-    }
-    return acc;
-  }, {});
+  if (!ship || !stats) {
+    return (
+      <Panel>
+        <p className="k-text-muted">
+          No active ship found. The backend didn&apos;t return one — check that your account has a
+          starting ship, or activate one from the list below.
+        </p>
+      </Panel>
+    );
+  }
 
   return (
     <div style={{ display: 'grid', gap: '1.25rem' }}>
       <PageHeader
         eyebrow="SHIP MANAGEMENT"
-        title={`${ship.name} · ${ship.model.name}`}
-        desc={`Model ${ship.model.code} · ${ship.model.slots.length} hardpoints`}
+        title={`${ship.nickname} · ${ship.ship_model.name}`}
+        desc={`Tier ${ship.ship_model.tier} · ${ship.ship_model.slots.length} hardpoints`}
+        actions={
+          user && (
+            <div
+              style={{
+                textAlign: 'right',
+                fontFamily: 'var(--font-display)',
+                letterSpacing: '0.14em',
+              }}
+            >
+              <div style={{ fontSize: '0.7rem', color: 'var(--color-muted)' }}>CREDITS</div>
+              <div style={{ fontSize: '1.4rem', color: 'var(--color-solar)' }}>
+                {user.money.toLocaleString()}¢
+              </div>
+            </div>
+          )
+        }
       />
 
-      {toast && <Toast msg={toast} />}
+      {toast && <Toast msg={toast.msg} tone={toast.tone} />}
 
       <div
         style={{
@@ -223,66 +237,40 @@ function ShipView() {
           gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
         }}
       >
-        <Panel accent="blue" title="Hull Status">
-          <div style={{ display: 'grid', gap: '0.75rem' }}>
-            <StatBar value={ship.hp} max={ship.maxHp} kind="hp" label="Hull" />
-            <StatBar value={ship.shield} max={ship.maxShield} kind="shield" label="Shield" />
-          </div>
-
+        <Panel accent="blue" title="Hull Stats">
           <div
             style={{
-              marginTop: '1rem',
               display: 'grid',
-              gridTemplateColumns: 'repeat(2, 1fr)',
               gap: '0.5rem',
+              gridTemplateColumns: 'repeat(2, 1fr)',
             }}
           >
-            {Object.entries(totalBonuses).length === 0 ? (
-              <div className="k-text-muted" style={{ gridColumn: '1/-1', fontSize: '0.85rem' }}>
-                No modules equipped.
-              </div>
-            ) : (
-              Object.entries(totalBonuses).map(([k, v]) => (
-                <div
-                  key={k}
-                  style={{
-                    border: '1px solid rgba(0,194,255,0.25)',
-                    padding: '0.4rem 0.6rem',
-                    borderRadius: 'var(--radius-sm)',
-                    fontSize: '0.8rem',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <span
-                    style={{
-                      color: 'var(--color-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.12em',
-                      fontSize: '0.7rem',
-                    }}
-                  >
-                    {k}
-                  </span>
-                  <span className="k-text-plasma k-mono">+{v}</span>
-                </div>
-              ))
-            )}
+            <BigStat label="Attack" value={stats.attack} color="var(--color-shield)" />
+            <BigStat label="Defense" value={stats.defense} color="var(--color-nebula)" />
+            <BigStat label="Speed" value={stats.speed} color="var(--color-plasma)" />
+            <BigStat label="HP" value={stats.hp} color="var(--color-solar)" />
           </div>
+          <p className="k-text-muted" style={{ fontSize: '0.78rem', marginTop: '0.75rem' }}>
+            Base {ship.ship_model.base_attack}/{ship.ship_model.base_defense}/
+            {ship.ship_model.base_speed}/{ship.ship_model.base_hp} + equipped bonuses.
+          </p>
         </Panel>
 
-        <Panel title="Hardpoints" actions={
-          <span
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '0.7rem',
-              color: 'var(--color-muted)',
-              letterSpacing: '0.18em',
-            }}
-          >
-            TAP A SLOT
-          </span>
-        }>
+        <Panel
+          title="Hardpoints"
+          actions={
+            <span
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontSize: '0.7rem',
+                color: 'var(--color-muted)',
+                letterSpacing: '0.18em',
+              }}
+            >
+              TAP A SLOT
+            </span>
+          }
+        >
           <div
             style={{
               display: 'grid',
@@ -290,48 +278,52 @@ function ShipView() {
               gap: '0.6rem',
             }}
           >
-            {ship.model.slots.map((slot, idx) => {
-              const item = items.find((i) => i.id === slot.equippedItemId);
-              const active = slot.id === activeSlotId;
-              return (
-                <button
-                  type="button"
-                  key={slot.id}
-                  onClick={() => setActiveSlotId(active ? null : slot.id)}
-                  style={{
-                    border: `1px solid ${active ? 'var(--color-plasma)' : 'rgba(0,194,255,0.25)'}`,
-                    background: active ? 'rgba(0,255,159,0.08)' : 'rgba(5,7,10,0.5)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '0.75rem 0.5rem',
-                    cursor: 'pointer',
-                    boxShadow: active ? 'var(--glow-plasma)' : undefined,
-                    transition: '160ms ease',
-                    textAlign: 'center',
-                    color: 'var(--color-white)',
-                  }}
-                >
-                  <div style={{ fontSize: '1.8rem' }} aria-hidden>
-                    {PART_ICON[slot.type]}
-                  </div>
-                  <div
-                    className="k-display"
-                    style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}
-                  >
-                    {PART_LABEL[slot.type]} · {idx + 1}
-                  </div>
-                  <div
+            {ship.ship_model.slots
+              .slice()
+              .sort((a, b) => a.slot_index - b.slot_index)
+              .map((slot) => {
+                const item = equippedByDefId.get(slot.id);
+                const active = slot.id === activeSlotId;
+                return (
+                  <button
+                    type="button"
+                    key={slot.id}
+                    onClick={() => setActiveSlotId(active ? null : slot.id)}
                     style={{
-                      marginTop: 4,
-                      fontSize: '0.75rem',
-                      color: item ? 'var(--color-plasma)' : 'var(--color-muted)',
-                      minHeight: 18,
+                      border: `1px solid ${active ? 'var(--color-plasma)' : 'rgba(0,194,255,0.25)'}`,
+                      background: active ? 'rgba(0,255,159,0.08)' : 'rgba(5,7,10,0.5)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '0.75rem 0.5rem',
+                      cursor: 'pointer',
+                      boxShadow: active ? 'var(--glow-plasma)' : undefined,
+                      transition: '160ms ease',
+                      textAlign: 'center',
+                      color: 'var(--color-white)',
                     }}
                   >
-                    {item ? item.name : '— empty —'}
-                  </div>
-                </button>
-              );
-            })}
+                    <div style={{ fontSize: '1.8rem' }} aria-hidden>
+                      {SLOT_ICON[slot.slot_type]}
+                    </div>
+                    <div
+                      className="k-display"
+                      style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}
+                    >
+                      {SLOT_LABEL[slot.slot_type]} · {slot.slot_index + 1}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: 4,
+                        fontSize: '0.75rem',
+                        color: item ? 'var(--color-plasma)' : 'var(--color-muted)',
+                        minHeight: 18,
+                      }}
+                      title={item?.name}
+                    >
+                      {item ? item.name : '— empty —'}
+                    </div>
+                  </button>
+                );
+              })}
           </div>
         </Panel>
       </div>
@@ -339,12 +331,10 @@ function ShipView() {
       {/* Module Loadout */}
       <Panel
         accent="orange"
-        title={activeSlot ? `Compatible ${PART_LABEL[activeSlot.type]} modules` : 'Inventory'}
+        title={activeSlot ? `Compatible ${SLOT_LABEL[activeSlot.slot_type]} modules` : 'Inventory'}
       >
         {!activeSlot ? (
           <p className="k-text-muted">Select a hardpoint above to swap its module.</p>
-        ) : itemsForActive.length === 0 ? (
-          <p className="k-text-muted">No compatible modules in your inventory.</p>
         ) : (
           <div
             style={{
@@ -353,10 +343,11 @@ function ShipView() {
               gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
             }}
           >
-            {activeSlot.equippedItemId && (
+            {equippedByDefId.has(activeSlot.id) && (
               <button
                 type="button"
-                onClick={() => equipItem(activeSlot.id, null)}
+                onClick={() => handleUnequip(activeSlot.id)}
+                disabled={busy === activeSlot.id}
                 style={{
                   border: '1px dashed rgba(255,77,109,0.6)',
                   background: 'rgba(255,77,109,0.06)',
@@ -373,23 +364,69 @@ function ShipView() {
                 ✕ Unequip current
               </button>
             )}
-            {itemsForActive.map((item) => {
-              const equipped = activeSlot.equippedItemId === item.id;
+            {itemsForActiveSlot.length === 0 ? (
+              <p className="k-text-muted" style={{ gridColumn: '1/-1' }}>
+                No compatible modules in your inventory.
+              </p>
+            ) : (
+              itemsForActiveSlot.map((inv) => {
+                const equippedHere = equippedByDefId.get(activeSlot.id)?.id === inv.item.id;
+                return (
+                  <ItemCard
+                    key={inv.id}
+                    item={inv.item}
+                    selected={equippedHere}
+                    disabled={busy === activeSlot.id}
+                    cta={equippedHere ? '● Equipped' : 'Tap to equip'}
+                    onClick={() => !equippedHere && handleEquip(activeSlot.id, inv.item.id)}
+                  />
+                );
+              })
+            )}
+          </div>
+        )}
+      </Panel>
+
+      {/* Shipyard tabs */}
+      <Panel title="Shipyard">
+        <div
+          role="tablist"
+          style={{
+            display: 'flex',
+            gap: '0.25rem',
+            flexWrap: 'wrap',
+            marginBottom: '1rem',
+            borderBottom: '1px solid rgba(0,194,255,0.18)',
+          }}
+        >
+          <TabButton active={tab === 'ships'} onClick={() => setTab('ships')}>
+            My Ships
+          </TabButton>
+          <TabButton active={tab === 'store-items'} onClick={() => setTab('store-items')}>
+            Module Store
+          </TabButton>
+          <TabButton active={tab === 'store-ships'} onClick={() => setTab('store-ships')}>
+            Ship Catalog
+          </TabButton>
+        </div>
+
+        {tab === 'ships' && (
+          <div
+            style={{
+              display: 'grid',
+              gap: '0.75rem',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+            }}
+          >
+            {ownedShips.map((s) => {
+              const isActive = s.is_active;
               return (
-                <button
-                  type="button"
-                  key={item.id}
-                  onClick={() => !equipped && equipItem(activeSlot.id, item.id)}
-                  disabled={equipped}
+                <div
+                  key={s.id}
+                  className="k-panel"
                   style={{
-                    textAlign: 'left',
-                    padding: '0.85rem',
-                    borderRadius: 'var(--radius-sm)',
-                    border: `1px solid ${equipped ? 'var(--color-plasma)' : 'rgba(0,194,255,0.25)'}`,
-                    background: equipped ? 'rgba(0,255,159,0.08)' : 'rgba(5,7,10,0.5)',
-                    cursor: equipped ? 'default' : 'pointer',
-                    color: 'var(--color-white)',
-                    opacity: equipped ? 0.9 : 1,
+                    padding: '1rem',
+                    borderColor: isActive ? 'var(--color-plasma)' : undefined,
                   }}
                 >
                   <div
@@ -400,152 +437,373 @@ function ShipView() {
                       marginBottom: 6,
                     }}
                   >
-                    <span style={{ fontSize: '1.4rem' }} aria-hidden>
-                      {PART_ICON[item.type]}
+                    <span
+                      className="k-display"
+                      style={{ fontSize: '0.75rem', color: 'var(--color-nebula)' }}
+                    >
+                      {s.ship_model.name}
                     </span>
-                    <RarityBadge rarity={item.rarity} />
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        letterSpacing: '0.12em',
+                        color: 'var(--color-solar)',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Tier {s.ship_model.tier}
+                    </span>
                   </div>
-                  <div className="k-display" style={{ fontSize: '0.9rem' }}>
-                    {item.name}
+                  <div className="k-display" style={{ fontSize: '1rem', marginBottom: 6 }}>
+                    {s.nickname}
                   </div>
-                  <div
-                    style={{
-                      marginTop: 6,
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: '0.35rem',
-                    }}
-                  >
-                    {Object.entries(item.bonuses).map(([k, v]) => (
-                      <span
-                        key={k}
-                        style={{
-                          fontSize: '0.7rem',
-                          padding: '0.12rem 0.45rem',
-                          borderRadius: 999,
-                          background: 'rgba(0,255,159,0.12)',
-                          color: 'var(--color-plasma)',
-                          border: '1px solid rgba(0,255,159,0.25)',
-                        }}
+                  <SlotStrip slots={s.ship_model.slots.map((sl) => sl.slot_type)} />
+                  <div style={{ marginTop: 10 }}>
+                    {isActive ? (
+                      <Button variant="ghost" block disabled>
+                        ● Active
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="primary"
+                        block
+                        disabled={busy === s.id}
+                        onClick={() => handleActivateShip(s.id)}
                       >
-                        {k} +{v}
-                      </span>
-                    ))}
+                        {busy === s.id ? 'Switching…' : 'Switch to this ship'}
+                      </Button>
+                    )}
                   </div>
-                  <div
-                    style={{
-                      marginTop: 8,
-                      fontSize: '0.72rem',
-                      letterSpacing: '0.14em',
-                      color: equipped ? 'var(--color-plasma)' : 'var(--color-muted)',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    {equipped ? '● Equipped' : 'Tap to equip'}
-                  </div>
-                </button>
+                </div>
               );
             })}
           </div>
         )}
-      </Panel>
 
-      {/* Shipyard */}
-      <Panel title="Shipyard — Acquire or Switch Ship">
-        <div
-          style={{
-            display: 'grid',
-            gap: '0.75rem',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-          }}
-        >
-          {models.map((m) => {
-            const isActive = m.id === ship.model.id;
-            return (
-              <div
-                key={m.id}
-                className="k-panel"
-                style={{
-                  padding: '1rem',
-                  borderColor: isActive ? 'var(--color-plasma)' : undefined,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: 6,
-                  }}
-                >
-                  <span
-                    className="k-display"
-                    style={{ fontSize: '0.75rem', color: 'var(--color-nebula)' }}
-                  >
-                    MODEL {m.code}
-                  </span>
-                  <span
+        {tab === 'store-items' && (
+          <div
+            style={{
+              display: 'grid',
+              gap: '0.6rem',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+            }}
+          >
+            {shopItems.length === 0 ? (
+              <p className="k-text-muted">Loading catalog…</p>
+            ) : (
+              shopItems.map((it) => (
+                <ItemCard
+                  key={it.id}
+                  item={it}
+                  cta={`Buy · ${it.price.toLocaleString()}¢`}
+                  disabled={busy === it.id || (user ? user.money < it.price : false)}
+                  onClick={() => handleBuyItem(it.id)}
+                  variant="buy"
+                />
+              ))
+            )}
+          </div>
+        )}
+
+        {tab === 'store-ships' && (
+          <div
+            style={{
+              display: 'grid',
+              gap: '0.75rem',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+            }}
+          >
+            {shopShips.length === 0 ? (
+              <p className="k-text-muted">Loading catalog…</p>
+            ) : (
+              shopShips.map((m) => (
+                <div key={m.id} className="k-panel" style={{ padding: '1rem' }}>
+                  <div
                     style={{
-                      fontSize: '0.7rem',
-                      letterSpacing: '0.12em',
-                      color: 'var(--color-solar)',
-                      textTransform: 'uppercase',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 6,
                     }}
                   >
-                    Tier {m.tier}
-                  </span>
-                </div>
-                <div className="k-display" style={{ fontSize: '1rem', margin: '0.25rem 0 0.5rem' }}>
-                  {m.name}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
-                  {m.slots.map((s, i) => (
                     <span
-                      key={`${m.id}-s-${i}`}
-                      title={PART_LABEL[s.type]}
+                      className="k-display"
+                      style={{ fontSize: '0.75rem', color: 'var(--color-nebula)' }}
+                    >
+                      {m.name}
+                    </span>
+                    <span
                       style={{
-                        fontSize: '1.1rem',
-                        padding: '0.15rem 0.4rem',
-                        border: '1px solid rgba(255,255,255,0.15)',
-                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '0.7rem',
+                        letterSpacing: '0.12em',
+                        color: 'var(--color-solar)',
+                        textTransform: 'uppercase',
                       }}
                     >
-                      {PART_ICON[s.type]}
+                      Tier {m.tier}
                     </span>
-                  ))}
+                  </div>
+                  <p
+                    className="k-text-muted"
+                    style={{ fontSize: '0.82rem', margin: '0 0 0.5rem' }}
+                  >
+                    {m.description}
+                  </p>
+                  <SlotStrip slots={m.slots.map((sl) => sl.slot_type)} />
+                  <div
+                    style={{
+                      marginTop: 10,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '0.75rem',
+                        fontFamily: 'var(--font-display)',
+                        color: 'var(--color-solar)',
+                      }}
+                    >
+                      {m.price.toLocaleString()}¢
+                    </span>
+                    <Button
+                      variant="ghost"
+                      disabled
+                      title="Ship purchasing endpoint not yet exposed by the backend."
+                    >
+                      Coming soon
+                    </Button>
+                  </div>
                 </div>
-                <div
-                  style={{
-                    fontSize: '0.75rem',
-                    color: 'var(--color-muted)',
-                    marginBottom: 10,
-                  }}
-                >
-                  {m.slots.length} slots
-                </div>
-                {isActive ? (
-                  <Button variant="ghost" block disabled>
-                    ● In use
-                  </Button>
-                ) : m.price && m.price > 0 ? (
-                  <Button variant="cta" block onClick={() => purchaseShip(m)}>
-                    Buy · {m.price.toLocaleString()}¢
-                  </Button>
-                ) : (
-                  <Button variant="primary" block onClick={() => switchShip(m)}>
-                    Switch to this ship
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+              ))
+            )}
+          </div>
+        )}
       </Panel>
     </div>
   );
 }
 
-function Toast({ msg }: { msg: string }) {
+/* ------------------------------------------------------------------ */
+
+function BigStat({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: string;
+}) {
+  return (
+    <div
+      style={{
+        border: '1px solid rgba(0,194,255,0.25)',
+        borderRadius: 'var(--radius-sm)',
+        padding: '0.6rem 0.75rem',
+      }}
+    >
+      <div
+        style={{
+          fontSize: '0.65rem',
+          letterSpacing: '0.18em',
+          color: 'var(--color-muted)',
+          textTransform: 'uppercase',
+        }}
+      >
+        {label}
+      </div>
+      <div className="k-display" style={{ fontSize: '1.4rem', color }}>
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function SlotStrip({ slots }: { slots: SlotType[] }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+      {slots.map((t, i) => (
+        <span
+          key={`${t}-${i}`}
+          title={SLOT_LABEL[t]}
+          style={{
+            fontSize: '1.1rem',
+            padding: '0.15rem 0.4rem',
+            border: '1px solid rgba(255,255,255,0.15)',
+            borderRadius: 'var(--radius-sm)',
+          }}
+        >
+          {SLOT_ICON[t]}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ItemCard({
+  item,
+  selected,
+  disabled,
+  cta,
+  onClick,
+  variant,
+}: {
+  item: Item;
+  selected?: boolean;
+  disabled?: boolean;
+  cta: string;
+  onClick?: () => void;
+  variant?: 'equip' | 'buy';
+}) {
+  const buyTint = variant === 'buy';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        textAlign: 'left',
+        padding: '0.85rem',
+        borderRadius: 'var(--radius-sm)',
+        border: `1px solid ${selected ? 'var(--color-plasma)' : buyTint ? 'rgba(255,159,28,0.35)' : 'rgba(0,194,255,0.25)'}`,
+        background: selected
+          ? 'rgba(0,255,159,0.08)'
+          : buyTint
+            ? 'rgba(255,159,28,0.04)'
+            : 'rgba(5,7,10,0.5)',
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        color: 'var(--color-white)',
+        opacity: disabled ? 0.55 : 1,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: 6,
+        }}
+      >
+        <span style={{ fontSize: '1.4rem' }} aria-hidden>
+          {SLOT_ICON[item.slot_type]}
+        </span>
+        <span
+          style={{
+            fontSize: '0.7rem',
+            letterSpacing: '0.14em',
+            color: 'var(--color-solar)',
+            fontFamily: 'var(--font-display)',
+            textTransform: 'uppercase',
+          }}
+        >
+          Tier {item.tier}
+        </span>
+      </div>
+      <div className="k-display" style={{ fontSize: '0.9rem' }}>
+        {item.name}
+      </div>
+      {item.description && (
+        <p
+          className="k-text-muted"
+          style={{ fontSize: '0.75rem', margin: '0.25rem 0 0.5rem' }}
+        >
+          {item.description}
+        </p>
+      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+        {bonusChip('ATK', item.attack_bonus)}
+        {bonusChip('DEF', item.defense_bonus)}
+        {bonusChip('SPD', item.speed_bonus)}
+        {bonusChip('HP', item.hp_bonus)}
+      </div>
+      {item.skills.length > 0 && (
+        <div
+          style={{
+            marginTop: 8,
+            fontSize: '0.72rem',
+            color: 'var(--color-nebula)',
+            letterSpacing: '0.08em',
+          }}
+        >
+          {item.skills.length} skill{item.skills.length > 1 ? 's' : ''} attached
+        </div>
+      )}
+      <div
+        style={{
+          marginTop: 10,
+          fontSize: '0.72rem',
+          letterSpacing: '0.14em',
+          color: selected
+            ? 'var(--color-plasma)'
+            : buyTint
+              ? 'var(--color-solar)'
+              : 'var(--color-muted)',
+          textTransform: 'uppercase',
+          fontFamily: 'var(--font-display)',
+        }}
+      >
+        {cta}
+      </div>
+    </button>
+  );
+}
+
+function bonusChip(label: string, value: number) {
+  if (!value) return null;
+  return (
+    <span
+      style={{
+        fontSize: '0.7rem',
+        padding: '0.12rem 0.45rem',
+        borderRadius: 999,
+        background: 'rgba(0,255,159,0.12)',
+        color: 'var(--color-plasma)',
+        border: '1px solid rgba(0,255,159,0.25)',
+      }}
+    >
+      {label} +{value}
+    </span>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      style={{
+        padding: '0.5rem 0.9rem',
+        fontFamily: 'var(--font-display)',
+        fontSize: '0.75rem',
+        letterSpacing: '0.16em',
+        textTransform: 'uppercase',
+        background: 'transparent',
+        color: active ? 'var(--color-plasma)' : 'var(--color-muted)',
+        border: 'none',
+        borderBottom: `2px solid ${active ? 'var(--color-plasma)' : 'transparent'}`,
+        cursor: 'pointer',
+        marginBottom: -1,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Toast({ msg, tone }: { msg: string; tone: 'info' | 'bad' }) {
+  const color = tone === 'bad' ? 'var(--color-shield)' : 'var(--color-plasma)';
   return (
     <div
       role="status"
@@ -554,18 +812,25 @@ function Toast({ msg }: { msg: string }) {
         bottom: 24,
         left: '50%',
         transform: 'translateX(-50%)',
-        background: 'rgba(0,0,0,0.85)',
-        border: '1px solid var(--color-plasma)',
-        color: 'var(--color-plasma)',
+        background: 'rgba(0,0,0,0.88)',
+        border: `1px solid ${color}`,
+        color,
         padding: '0.6rem 1rem',
         borderRadius: 999,
         fontFamily: 'var(--font-display)',
         letterSpacing: '0.1em',
         zIndex: 40,
-        boxShadow: 'var(--glow-plasma)',
+        boxShadow: tone === 'bad'
+          ? '0 0 12px rgba(255,77,109,0.5)'
+          : 'var(--glow-plasma)',
       }}
     >
       {msg}
     </div>
   );
+}
+
+function errMsg(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message || fallback;
+  return err instanceof Error ? err.message : fallback;
 }

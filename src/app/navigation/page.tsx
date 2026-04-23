@@ -1,41 +1,23 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Panel } from '@/components/ui/Panel';
 import { Button } from '@/components/ui/Button';
 import { api } from '@/lib/apiClient';
-import type { Destination } from '@/types/domain';
+import type { Dungeon } from '@/types/domain';
 
-const MOCK_DESTINATIONS: Destination[] = [
+const MOCK_DUNGEONS: Dungeon[] = [
   {
-    id: 'd1',
-    name: 'Moloch Hive',
-    type: 'dungeon',
-    coords: { x: 142, y: -87 },
-    distance: 3.4,
-    difficulty: 1,
-    description: 'Abandoned insectoid nest. Reports of swarm activity.',
-  },
-  {
-    id: 'd2',
-    name: 'Rust Cathedral',
-    type: 'dungeon',
-    coords: { x: 212, y: 340 },
-    distance: 7.9,
-    difficulty: 3,
-    description: 'Derelict ark-ship piloted by malfunctioning sentries.',
-  },
-  {
-    id: 'd3',
-    name: 'Veil of Sarak',
-    type: 'dungeon',
-    coords: { x: -56, y: 188 },
-    distance: 12.1,
-    difficulty: 5,
-    description: 'Nebula-shrouded dungeon. Signal cuts out mid-route.',
+    code: 'void_nest_alpha',
+    name: 'Void Nest Alpha',
+    description:
+      'A derelict station overrun by the Void Swarm. Clear all rooms to purge the infestation.',
+    min_level: 1,
+    money_reward: 500,
+    rooms: [],
   },
 ];
 
@@ -47,39 +29,80 @@ export default function NavigationPage() {
   );
 }
 
+/** Deterministic pseudo-coords from a dungeon code so the radar has a stable
+ * layout. The backend returns no spatial data — this is purely a visual aid. */
+function coordsFor(code: string): { x: number; y: number } {
+  let h = 2166136261;
+  for (let i = 0; i < code.length; i++) {
+    h ^= code.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const angle = ((h >>> 0) % 360) * (Math.PI / 180);
+  const radius = 60 + ((h >>> 9) % 260);
+  return {
+    x: Math.round(Math.cos(angle) * radius),
+    y: Math.round(Math.sin(angle) * radius),
+  };
+}
+
+const WARP_SECONDS = 10;
+
 function NavigationView() {
   const router = useRouter();
-  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [dungeons, setDungeons] = useState<Dungeon[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [jumping, setJumping] = useState(false);
+  const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [warp, setWarp] = useState<{ dungeon: Dungeon; remaining: number } | null>(null);
 
   useEffect(() => {
     (async () => {
       try {
-        const data = await api.get<Destination[]>('/navigation/destinations');
-        setDestinations(data && data.length ? data : MOCK_DESTINATIONS);
+        const data = await api.get<Dungeon[]>('/combat/dungeons');
+        setDungeons(data && data.length ? data : MOCK_DUNGEONS);
       } catch {
-        setDestinations(MOCK_DESTINATIONS);
+        setDungeons(MOCK_DUNGEONS);
       } finally {
         setLoading(false);
       }
     })();
   }, []);
 
-  const selected = destinations.find((d) => d.id === selectedId) ?? null;
+  const plotted = useMemo(
+    () => dungeons.map((d) => ({ ...d, coords: coordsFor(d.code) })),
+    [dungeons],
+  );
+
+  const selected = plotted.find((d) => d.code === selectedCode) ?? null;
+
+  useEffect(() => {
+    if (!warp) return;
+    if (warp.remaining <= 0) {
+      const dest = warp.dungeon.code;
+      setWarp(null);
+      router.push(`/dungeons/${encodeURIComponent(dest)}`);
+      return;
+    }
+    const t = setTimeout(
+      () => setWarp((w) => (w ? { ...w, remaining: w.remaining - 1 } : null)),
+      1000,
+    );
+    return () => clearTimeout(t);
+  }, [warp, router]);
 
   const jump = async () => {
-    if (!selected) return;
-    setJumping(true);
+    if (!selected || warp) return;
+    const { coords: _coords, ...dungeon } = selected;
     try {
-      await api.post('/navigation/jump', { destinationId: selected.id }).catch(() => {});
-      // simulate encounter → combat start
-      router.push(`/combat?destination=${encodeURIComponent(selected.id)}`);
-    } finally {
-      setJumping(false);
-    }
+      sessionStorage.setItem('kuarasy.combat.dungeon', JSON.stringify(dungeon));
+      sessionStorage.removeItem('kuarasy.combat.party');
+      sessionStorage.removeItem('kuarasy.combat.heals');
+      sessionStorage.removeItem('kuarasy.combat.result');
+    } catch { /* ignore quota/disabled storage */ }
+    setWarp({ dungeon, remaining: WARP_SECONDS });
+    api.post('/navigation/jump', { destinationId: selected.code }).catch(() => {});
   };
+
+  const jumping = warp !== null;
 
   return (
     <div style={{ display: 'grid', gap: '1.25rem' }}>
@@ -96,22 +119,20 @@ function NavigationView() {
           gridTemplateColumns: '1fr',
         }}
       >
-        {/* Radar view */}
         <Panel accent="blue" scanline title="Sector 04 · Live Radar">
           <RadarMap
-            destinations={destinations}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
+            dungeons={plotted}
+            selectedCode={selectedCode}
+            onSelect={setSelectedCode}
           />
         </Panel>
 
-        {/* Destination list */}
-        <Panel title="Charted Destinations" actions={
+        <Panel title="Charted Dungeons" actions={
           <span
             className="k-display"
             style={{ fontSize: '0.7rem', color: 'var(--color-muted)', letterSpacing: '0.2em' }}
           >
-            {destinations.length} signals
+            {plotted.length} signals
           </span>
         }>
           {loading ? (
@@ -120,13 +141,15 @@ function NavigationView() {
             </div>
           ) : (
             <div style={{ display: 'grid', gap: '0.6rem' }}>
-              {destinations.map((d) => {
-                const active = d.id === selectedId;
+              {plotted.map((d) => {
+                const active = d.code === selectedCode;
+                const threat = Math.max(1, Math.min(5, d.min_level));
+                const roomCount = d.rooms?.length ?? 0;
                 return (
                   <button
                     type="button"
-                    key={d.id}
-                    onClick={() => setSelectedId(active ? null : d.id)}
+                    key={d.code}
+                    onClick={() => setSelectedCode(active ? null : d.code)}
                     aria-pressed={active}
                     className="k-panel"
                     style={{
@@ -158,7 +181,7 @@ function NavigationView() {
                             textTransform: 'uppercase',
                           }}
                         >
-                          {d.type}
+                          Dungeon · {roomCount} room{roomCount === 1 ? '' : 's'}
                         </div>
                       </div>
                       <div style={{ textAlign: 'right' }}>
@@ -166,7 +189,7 @@ function NavigationView() {
                           className="k-mono"
                           style={{ fontSize: '0.8rem', color: 'var(--color-nebula)' }}
                         >
-                          ({d.coords.x}, {d.coords.y})
+                          MIN LV {d.min_level}
                         </div>
                         <div
                           style={{
@@ -176,7 +199,7 @@ function NavigationView() {
                             letterSpacing: '0.14em',
                           }}
                         >
-                          {d.distance} ly
+                          +{d.money_reward.toLocaleString()} ¤
                         </div>
                       </div>
                     </div>
@@ -204,7 +227,7 @@ function NavigationView() {
                             height: 4,
                             borderRadius: 2,
                             background:
-                              i < (d.difficulty ?? 1)
+                              i < threat
                                 ? 'var(--color-solar)'
                                 : 'rgba(255,255,255,0.12)',
                           }}
@@ -230,7 +253,6 @@ function NavigationView() {
         </Panel>
       </div>
 
-      {/* Jump bar */}
       <div
         style={{
           position: 'sticky',
@@ -256,7 +278,7 @@ function NavigationView() {
                 JUMP TARGET
               </div>
               <div style={{ fontSize: '1.1rem' }}>
-                {selected ? selected.name : '— Select a destination —'}
+                {selected ? selected.name : '— Select a dungeon —'}
               </div>
             </div>
             <Button
@@ -270,22 +292,129 @@ function NavigationView() {
           </div>
         </Panel>
       </div>
+
+      {warp && <WarpOverlay dungeon={warp.dungeon} remaining={warp.remaining} total={WARP_SECONDS} />}
     </div>
   );
 }
 
+function WarpOverlay({
+  dungeon,
+  remaining,
+  total,
+}: {
+  dungeon: Dungeon;
+  remaining: number;
+  total: number;
+}) {
+  const pct = Math.max(0, Math.min(1, (total - remaining) / total));
+  return (
+    <div
+      role="dialog"
+      aria-live="polite"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 40,
+        display: 'grid',
+        placeItems: 'center',
+        background: 'rgba(5,7,10,0.92)',
+        backdropFilter: 'blur(6px)',
+      }}
+    >
+      <div
+        style={{
+          display: 'grid',
+          gap: '1.25rem',
+          placeItems: 'center',
+          padding: '2rem',
+          maxWidth: 520,
+          width: '100%',
+          textAlign: 'center',
+        }}
+      >
+        <div
+          aria-hidden
+          style={{
+            position: 'relative',
+            width: 160,
+            height: 160,
+            display: 'grid',
+            placeItems: 'center',
+            borderRadius: '50%',
+            border: '1px dashed rgba(0,194,255,0.5)',
+            background:
+              'radial-gradient(circle at center, rgba(0,194,255,0.3), transparent 60%)',
+          }}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              inset: 12,
+              borderRadius: '50%',
+              border: '1px dashed rgba(0,255,159,0.5)',
+              animation: 'k-pulse 2s ease-in-out infinite',
+            }}
+          />
+          <div style={{ fontSize: '3.2rem' }}>🌀</div>
+        </div>
+        <div
+          className="k-display"
+          style={{ color: 'var(--color-nebula)', fontSize: '0.7rem', letterSpacing: '0.3em' }}
+        >
+          ENGAGING WARP DRIVE
+        </div>
+        <div
+          className="k-display"
+          style={{ fontSize: 'clamp(1.6rem, 4vw, 2.2rem)', textShadow: 'var(--glow-plasma)' }}
+        >
+          {dungeon.name}
+        </div>
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 360,
+            height: 6,
+            borderRadius: 3,
+            background: 'rgba(255,255,255,0.08)',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${pct * 100}%`,
+              height: '100%',
+              background:
+                'linear-gradient(90deg, var(--color-plasma), var(--color-nebula))',
+              transition: 'width 900ms linear',
+            }}
+          />
+        </div>
+        <div
+          className="k-mono"
+          style={{ color: 'var(--color-solar)', fontSize: '1.1rem', letterSpacing: '0.2em' }}
+        >
+          ETA {Math.max(0, remaining)}s
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type PlottedDungeon = Dungeon & { coords: { x: number; y: number } };
+
 function RadarMap({
-  destinations,
-  selectedId,
+  dungeons,
+  selectedCode,
   onSelect,
 }: {
-  destinations: Destination[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  dungeons: PlottedDungeon[];
+  selectedCode: string | null;
+  onSelect: (code: string) => void;
 }) {
   const size = 320;
   const half = size / 2;
-  const coords = destinations.map((d) => ({ d, x: d.coords.x, y: d.coords.y }));
+  const coords = dungeons.map((d) => ({ d, x: d.coords.x, y: d.coords.y }));
   const max = Math.max(
     1,
     ...coords.flatMap(({ x, y }) => [Math.abs(x), Math.abs(y)]),
@@ -345,7 +474,6 @@ function RadarMap({
           background: 'rgba(0,194,255,0.2)',
         }}
       />
-      {/* Player */}
       <div
         aria-hidden
         style={{
@@ -363,13 +491,13 @@ function RadarMap({
       />
       {coords.map(({ d, x, y }) => {
         const px = x * scale;
-        const py = -y * scale; // flip for screen coords
-        const active = d.id === selectedId;
+        const py = -y * scale;
+        const active = d.code === selectedCode;
         return (
           <button
             type="button"
-            key={d.id}
-            onClick={() => onSelect(d.id)}
+            key={d.code}
+            onClick={() => onSelect(d.code)}
             aria-pressed={active}
             title={d.name}
             style={{

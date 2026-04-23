@@ -9,39 +9,61 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { api, ApiError } from '@/lib/apiClient';
+import { usePathname, useRouter } from 'next/navigation';
+import { api, ApiError, UNAUTHORIZED_EVENT } from '@/lib/apiClient';
 import type { User } from '@/types/domain';
+
+/** Pages where a 401 should NOT force a redirect — user is either
+ * already there (login/register) or it's the public landing. */
+const PUBLIC_PATHS = new Set(['/', '/login', '/register']);
 
 const TOKEN_KEY = 'kuarasy.token';
 const USER_KEY = 'kuarasy.user';
+const AVATAR_KEY_PREFIX = 'kuarasy.avatar.';
 
-// Mock auth is ON by default while the backend isn't wired.
-// Set NEXT_PUBLIC_MOCK_AUTH=false in .env.local to hit the real API.
-const MOCK_AUTH = process.env.NEXT_PUBLIC_MOCK_AUTH !== 'false';
+// Mock auth is opt-in via NEXT_PUBLIC_MOCK_AUTH=true.
+// Default: off (we hit the real backend).
+const MOCK_AUTH = process.env.NEXT_PUBLIC_MOCK_AUTH === 'true';
 
 export const IS_MOCK_AUTH = MOCK_AUTH;
 
-const TITLES = ['Cadet', 'Ensign', 'Lieutenant', 'Commander', 'Captain', 'Admiral'];
+interface TokenResponse {
+  access_token: string;
+  token_type: string;
+}
 
-function mockUserFrom(seed: { username: string; email?: string; birthdate?: string }): User {
-  const username = seed.username.trim() || 'pilot';
-  const email = seed.email?.trim() || `${username}@kuarasy.void`;
+/** Shape returned by the backend /auth/me and /auth/register endpoints. */
+interface UserRead {
+  id: string;
+  username: string;
+  email: string;
+  level: number;
+  title: string;
+  money: number;
+  points: number;
+}
+
+function toUser(read: UserRead, extras: Partial<Pick<User, 'avatar' | 'birthdate'>> = {}): User {
   return {
-    id: `mock-${username.toLowerCase()}`,
-    username,
-    email,
-    avatar: 'pilot-orion',
-    title: TITLES[Math.floor(Math.random() * 3)],
-    points: 1_240,
-    level: 4,
-    credits: 3_500,
-    birthdate: seed.birthdate,
+    id: read.id,
+    username: read.username,
+    email: read.email,
+    level: read.level,
+    title: read.title,
+    money: read.money,
+    points: read.points,
+    ...extras,
   };
 }
 
-function mockToken(username: string): string {
-  const rand = Math.random().toString(36).slice(2, 10);
-  return `mock.${username}.${rand}`;
+function readLocalAvatar(userId: string): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return window.localStorage.getItem(AVATAR_KEY_PREFIX + userId) ?? undefined;
+}
+
+export function writeLocalAvatar(userId: string, avatar: string) {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(AVATAR_KEY_PREFIX + userId, avatar);
 }
 
 interface AuthContextValue {
@@ -49,7 +71,7 @@ interface AuthContextValue {
   token: string | null;
   loading: boolean;
   isAuthenticated: boolean;
-  login: (identifier: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
@@ -60,15 +82,45 @@ export interface RegisterPayload {
   username: string;
   email: string;
   password: string;
-  birthdate: string;
+  /** Collected for the profile but not sent to the API yet. */
+  birthdate?: string;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/* ------------------------------------------------------------------
+   Mock helpers (only used when NEXT_PUBLIC_MOCK_AUTH=true)
+   ------------------------------------------------------------------ */
+const MOCK_TITLES = ['Cadet', 'Ensign', 'Lieutenant'];
+
+function mockUserFrom(seed: { username: string; email?: string; birthdate?: string }): User {
+  const username = seed.username.trim() || 'pilot';
+  const email = seed.email?.trim() || `${username}@kuarasy.void`;
+  return {
+    id: `mock-${username.toLowerCase()}`,
+    username,
+    email,
+    avatar: 'pilot-orion',
+    title: MOCK_TITLES[Math.floor(Math.random() * MOCK_TITLES.length)],
+    points: 1240,
+    level: 4,
+    money: 3500,
+    birthdate: seed.birthdate,
+  };
+}
+
+function mockToken(username: string): string {
+  return `mock.${username}.${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/* ------------------------------------------------------------------ */
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -76,7 +128,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const storedUser = window.localStorage.getItem(USER_KEY);
     if (storedToken) setToken(storedToken);
     if (storedUser) {
-      try { setUserState(JSON.parse(storedUser) as User); } catch { /* ignore */ }
+      try {
+        setUserState(JSON.parse(storedUser) as User);
+      } catch {
+        /* ignore corrupt cache */
+      }
     }
     setLoading(false);
   }, []);
@@ -89,52 +145,83 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     else window.localStorage.removeItem(USER_KEY);
   }, []);
 
-  const login = useCallback(async (identifier: string, password: string) => {
-    if (MOCK_AUTH) {
-      if (!identifier || !password) throw new Error('Credentials required.');
-      const username = identifier.includes('@') ? identifier.split('@')[0] : identifier;
-      const user = mockUserFrom({ username, email: identifier.includes('@') ? identifier : undefined });
-      const t = mockToken(user.username);
-      setToken(t);
-      setUserState(user);
-      persist(t, user);
-      return;
-    }
-    const payload = { identifier, password };
-    try {
-      const res = await api.post<{ token: string; user: User }>('/auth/login', payload, { auth: false });
-      setToken(res.token);
-      setUserState(res.user);
-      persist(res.token, res.user);
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
-      throw new Error('Unable to reach command relay. Check your connection.');
-    }
-  }, [persist]);
+  const hydrateFromToken = useCallback(
+    async (nextToken: string, extras: Partial<Pick<User, 'avatar' | 'birthdate'>> = {}) => {
+      // apiClient reads the token from localStorage, so persist first.
+      window.localStorage.setItem(TOKEN_KEY, nextToken);
+      const me = await api.get<UserRead>('/auth/me');
+      const avatar = extras.avatar ?? readLocalAvatar(me.id);
+      const hydrated = toUser(me, { ...extras, avatar });
+      setToken(nextToken);
+      setUserState(hydrated);
+      persist(nextToken, hydrated);
+    },
+    [persist],
+  );
 
-  const register = useCallback(async (data: RegisterPayload) => {
-    if (MOCK_AUTH) {
-      const user = mockUserFrom({
-        username: data.username,
-        email: data.email,
-        birthdate: data.birthdate,
-      });
-      const t = mockToken(user.username);
-      setToken(t);
-      setUserState(user);
-      persist(t, user);
-      return;
-    }
-    try {
-      const res = await api.post<{ token: string; user: User }>('/auth/register', data, { auth: false });
-      setToken(res.token);
-      setUserState(res.user);
-      persist(res.token, res.user);
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
-      throw new Error('Unable to reach command relay. Check your connection.');
-    }
-  }, [persist]);
+  const login = useCallback(
+    async (username: string, password: string) => {
+      if (MOCK_AUTH) {
+        const u = mockUserFrom({ username });
+        const t = mockToken(u.username);
+        setToken(t);
+        setUserState(u);
+        persist(t, u);
+        return;
+      }
+      try {
+        const res = await api.post<TokenResponse>(
+          '/auth/login',
+          { username, password },
+          { auth: false },
+        );
+        await hydrateFromToken(res.access_token);
+      } catch (err) {
+        if (err instanceof ApiError) {
+          throw new Error(err.status === 401 ? 'Invalid credentials.' : err.message);
+        }
+        throw new Error('Unable to reach command relay. Check your connection.');
+      }
+    },
+    [persist, hydrateFromToken],
+  );
+
+  const register = useCallback(
+    async (data: RegisterPayload) => {
+      if (MOCK_AUTH) {
+        const u = mockUserFrom(data);
+        const t = mockToken(u.username);
+        setToken(t);
+        setUserState(u);
+        persist(t, u);
+        return;
+      }
+      try {
+        await api.post<UserRead>(
+          '/auth/register',
+          { username: data.username, email: data.email, password: data.password },
+          { auth: false },
+        );
+        // Register returns no token — log in to retrieve one.
+        const tokenRes = await api.post<TokenResponse>(
+          '/auth/login',
+          { username: data.username, password: data.password },
+          { auth: false },
+        );
+        await hydrateFromToken(tokenRes.access_token, { birthdate: data.birthdate });
+      } catch (err) {
+        if (err instanceof ApiError) {
+          const msg =
+            err.status === 409 || err.status === 400
+              ? 'Username or email already registered.'
+              : err.message;
+          throw new Error(msg);
+        }
+        throw new Error('Unable to reach command relay. Check your connection.');
+      }
+    },
+    [persist, hydrateFromToken],
+  );
 
   const logout = useCallback(() => {
     setUserState(null);
@@ -143,20 +230,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [persist]);
 
   const refreshUser = useCallback(async () => {
-    if (MOCK_AUTH) return;
+    if (MOCK_AUTH || !token) return;
     try {
-      const me = await api.get<User>('/users/me');
-      setUserState(me);
-      persist(token, me);
-    } catch {
-      // silent — AuthContext is best-effort refresh
+      const me = await api.get<UserRead>('/auth/me');
+      const avatar = readLocalAvatar(me.id) ?? user?.avatar;
+      const hydrated = toUser(me, { avatar, birthdate: user?.birthdate });
+      setUserState(hydrated);
+      persist(token, hydrated);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        // Token rejected — force re-login.
+        setUserState(null);
+        setToken(null);
+        persist(null, null);
+      }
     }
-  }, [persist, token]);
+  }, [persist, token, user?.avatar, user?.birthdate]);
 
-  const setUser = useCallback((next: User) => {
-    setUserState(next);
-    persist(token, next);
-  }, [persist, token]);
+  const setUser = useCallback(
+    (next: User) => {
+      setUserState(next);
+      persist(token, next);
+      if (next.avatar) writeLocalAvatar(next.id, next.avatar);
+    },
+    [persist, token],
+  );
+
+  // On first load with a stored token, refresh /auth/me to catch
+  // server-side changes (level-ups, renamed titles, etc.) and detect
+  // expired tokens early.
+  useEffect(() => {
+    if (!loading && token && !MOCK_AUTH) {
+      refreshUser();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, token]);
+
+  // Global 401 handler: any authenticated request that comes back
+  // unauthorized logs the user out and sends them to /login (unless
+  // they're already on a public route).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handler = () => {
+      logout();
+      if (!PUBLIC_PATHS.has(pathname ?? '')) {
+        router.replace('/login');
+      }
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, handler);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handler);
+  }, [logout, router, pathname]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
